@@ -448,6 +448,11 @@ body {
   border-radius: 3px;
 }
 
+.night-band {
+  fill: #1f2a3a;
+  opacity: 0.12;
+}
+
 .trend-empty {
   padding: 60px 0;
   text-align: center;

@@ -15,11 +15,18 @@ export interface TrendSeries {
   points: TrendPoint[];
 }
 
+// A nighttime period in epoch ms, used to shade the chart background.
+export interface NightSpan {
+  start: number;
+  end: number;
+}
+
 export interface TrendData {
   id: TrendId;
   title: string;
   unit: string;
   series: TrendSeries[];
+  night?: NightSpan[];
 }
 
 // Turns one observation field into a sorted list of points, skipping missing values.

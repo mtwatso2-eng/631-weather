@@ -58,6 +58,21 @@ export default function TrendChart({ data }: { data: TrendData }) {
             </text>
           </g>
         ))}
+        {(data.night ?? []).map((n) => {
+          const x0 = Math.max(PAD.left, x(n.start));
+          const x1 = Math.min(W - PAD.right, x(n.end));
+          if (x1 <= x0) return null;
+          return (
+            <rect
+              key={`n${n.start}`}
+              x={x0}
+              y={PAD.top}
+              width={x1 - x0}
+              height={innerH}
+              className="night-band"
+            />
+          );
+        })}
         {xTicks.map((t) => (
           <text key={`x${t}`} x={x(t)} y={H - PAD.bottom + 28} textAnchor="middle" className="axis-text">
             {formatX(t)}
