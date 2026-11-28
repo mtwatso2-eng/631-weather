@@ -117,16 +117,35 @@ export async function fetchTodayObservations(): Promise<AmbientObservation[]> {
 }
 
 const TREND_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
-const MAX_PAGES = 10;
+// Upper bound on requests. A page covers about a day when the station reports every
+// 5 minutes; gaps in uploads make pages cover less time, so more pages are needed.
+const MAX_PAGES = 40;
 const PAGE_SIZE = 288;
-// Pause between history requests so we stay under Ambient's per-key rate limit.
-const PAGE_DELAY_MS = 1100;
+// Pause between history requests so we stay under Ambient's rate limit.
+const PAGE_DELAY_MS = 1500;
+const MAX_RETRIES_ON_429 = 3;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// Fetches the last 7 days of observations. Each request returns at most 288 records
-// (about one day at 5-minute intervals), so this walks backward with endDate until
-// the window is covered.
+// Fetches one page of history ending at endDate, retrying if Ambient rate-limits us.
+async function fetchHistoryPage(mac: string, endDate: number): Promise<AmbientObservation[]> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await ambientGet<AmbientObservation[]>(`/devices/${encodeURIComponent(mac)}`, {
+        endDate: String(endDate),
+        limit: String(PAGE_SIZE),
+      });
+    } catch (error) {
+      const rateLimited = error instanceof Error && error.message.includes("HTTP 429");
+      if (!rateLimited || attempt >= MAX_RETRIES_ON_429) throw error;
+      await sleep(PAGE_DELAY_MS * (attempt + 2));
+    }
+  }
+}
+
+// Fetches the last 7 days of observations. Each request returns up to 288 records ending
+// at endDate, so this walks backward one page at a time. It stops only when a page is
+// empty or the window is covered, never because a page came back short (gaps are normal).
 export async function fetchRecentObservations(): Promise<AmbientObservation[]> {
   const { mac } = requireEnv();
   const now = Date.now();
@@ -135,16 +154,15 @@ export async function fetchRecentObservations(): Promise<AmbientObservation[]> {
   let endDate = now;
 
   for (let page = 0; page < MAX_PAGES; page++) {
-    const records = await ambientGet<AmbientObservation[]>(`/devices/${encodeURIComponent(mac)}`, {
-      endDate: String(endDate),
-      limit: String(PAGE_SIZE),
-    });
+    const records = await fetchHistoryPage(mac, endDate);
     if (records.length === 0) break;
 
     collected.push(...records);
     const oldest = Math.min(...records.map((r) => r.dateutc));
-    if (oldest <= cutoff || records.length < PAGE_SIZE) break;
+    if (oldest <= cutoff) break;
 
+    // Guard against no progress, which would otherwise loop on the same page.
+    if (oldest - 1 >= endDate) break;
     endDate = oldest - 1;
     await sleep(PAGE_DELAY_MS);
   }
