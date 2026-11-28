@@ -1,0 +1,184 @@
+// Ambient Weather REST API helper. Runs on the server only.
+// GET /v1/devices returns device objects, each with a `lastData` record.
+// GET /v1/devices/{mac} returns an array of observation records (history).
+
+export interface AmbientObservation {
+  dateutc: number;
+  tempf?: number;
+  feelsLike?: number;
+  dewPoint?: number;
+  humidity?: number;
+  windspeedmph?: number;
+  windgustmph?: number;
+  winddir?: number;
+  maxdailygust?: number;
+  hourlyrainin?: number;
+  dailyrainin?: number;
+  eventrainin?: number;
+  baromrelin?: number;
+  uv?: number;
+  solarradiation?: number;
+  tempinf?: number;
+  humidityin?: number;
+  feelsLikein?: number;
+  dewPointin?: number;
+  [key: string]: number | undefined;
+}
+
+export interface AmbientDevice {
+  macAddress: string;
+  info: { name?: string; location?: string };
+  lastData: AmbientObservation;
+}
+
+export interface WeatherReading {
+  updatedAt: number; // epoch ms
+  station: string;
+  outdoor: {
+    temp: number | null;
+    dewPoint: number | null;
+    feelsLike: number | null;
+  };
+  wind: {
+    speed: number | null;
+    gust: number | null;
+    direction: number | null;
+    peak: number | null;
+  };
+  rain: {
+    rate: number | null;
+    day: number | null;
+    event: number | null;
+  };
+  pressure: number | null;
+  humidity: number | null;
+  solar: {
+    current: number | null;
+    peak: number | null;
+    total: number | null; // kJ/m² for the day
+  };
+  uv: number | null;
+  indoor: {
+    temp: number | null;
+    humidity: number | null;
+    dewPoint: number | null;
+    feelsLike: number | null;
+  };
+}
+
+const AMBIENT_BASE = "https://api.ambientweather.net/v1";
+
+function num(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function requireEnv() {
+  const mac = process.env.AMBIENT_MAC_ADDRESS;
+  const appKey = process.env.AMBIENT_APPLICATION_KEY;
+  const apiKey = process.env.AMBIENT_API_KEY;
+  if (!mac || !appKey || !apiKey) {
+    throw new Error(
+      "Missing AMBIENT_MAC_ADDRESS, AMBIENT_APPLICATION_KEY, or AMBIENT_API_KEY environment variable.",
+    );
+  }
+  return { mac, appKey, apiKey };
+}
+
+async function ambientGet<T>(path: string, params: Record<string, string>): Promise<T> {
+  const { appKey, apiKey } = requireEnv();
+  const qs = new URLSearchParams({ applicationKey: appKey, apiKey, ...params });
+  const res = await fetch(`${AMBIENT_BASE}${path}?${qs.toString()}`, { cache: "no-store" });
+  if (!res.ok) {
+    throw new Error(`Ambient API responded with HTTP ${res.status}`);
+  }
+  return (await res.json()) as T;
+}
+
+export async function fetchLatestDevice(): Promise<AmbientDevice> {
+  const { mac } = requireEnv();
+  const devices = await ambientGet<AmbientDevice[]>("/devices", {});
+  const device = devices.find((d) => d.macAddress === mac);
+  if (!device) {
+    throw new Error(`No device with MAC ${mac} was found on this Ambient account.`);
+  }
+  return device;
+}
+
+// Fetches today's observations to compute the day's solar peak and total.
+export async function fetchTodayObservations(): Promise<AmbientObservation[]> {
+  const { mac } = requireEnv();
+  const startOfDay = new Date();
+  startOfDay.setHours(0, 0, 0, 0);
+  const records = await ambientGet<AmbientObservation[]>(
+    `/devices/${encodeURIComponent(mac)}`,
+    { endDate: String(Date.now()), limit: "288" },
+  );
+  return records.filter((r) => r.dateutc >= startOfDay.getTime());
+}
+
+// Fetches the last 24 hours of observations (up to 288 five-minute records).
+export async function fetchRecentObservations(): Promise<AmbientObservation[]> {
+  const { mac } = requireEnv();
+  const now = Date.now();
+  const records = await ambientGet<AmbientObservation[]>(`/devices/${encodeURIComponent(mac)}`, {
+    endDate: String(now),
+    limit: "288",
+  });
+  return records.filter((r) => r.dateutc >= now - 24 * 60 * 60 * 1000);
+}
+
+export function toReading(
+  device: AmbientDevice,
+  today: AmbientObservation[],
+): WeatherReading {
+  const d = device.lastData;
+
+  // Solar total: integrate W/m² over time (5-minute intervals) → kJ/m².
+  // Each sample contributes W/m² * seconds / 1000 = kJ/m².
+  const sorted = [...today].sort((a, b) => a.dateutc - b.dateutc);
+  let solarPeak: number | null = null;
+  let solarTotal: number | null = null;
+  for (let i = 0; i < sorted.length; i++) {
+    const w = num(sorted[i].solarradiation);
+    if (w === null) continue;
+    solarPeak = solarPeak === null ? w : Math.max(solarPeak, w);
+    const dt =
+      i + 1 < sorted.length ? (sorted[i + 1].dateutc - sorted[i].dateutc) / 1000 : 0;
+    solarTotal = (solarTotal ?? 0) + (w * dt) / 1000;
+  }
+
+  return {
+    updatedAt: d.dateutc,
+    station: device.info?.name ?? "Weather Station",
+    outdoor: {
+      temp: num(d.tempf),
+      dewPoint: num(d.dewPoint),
+      feelsLike: num(d.feelsLike),
+    },
+    wind: {
+      speed: num(d.windspeedmph),
+      gust: num(d.windgustmph),
+      direction: num(d.winddir),
+      peak: num(d.maxdailygust),
+    },
+    rain: {
+      rate: num(d.hourlyrainin),
+      day: num(d.dailyrainin),
+      event: num(d.eventrainin),
+    },
+    pressure: num(d.baromrelin),
+    humidity: num(d.humidity),
+    solar: {
+      current: num(d.solarradiation),
+      peak: solarPeak,
+      total: solarTotal === null ? null : Math.round(solarTotal * 10) / 10,
+    },
+    uv: num(d.uv),
+    indoor: {
+      temp: num(d.tempinf),
+      humidity: num(d.humidityin),
+      dewPoint: num(d.dewPointin),
+      feelsLike: num(d.feelsLikein),
+    },
+  };
+}
