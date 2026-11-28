@@ -84,50 +84,80 @@ function requireEnv() {
   return { mac, appKey, apiKey };
 }
 
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Ambient allows 1 request/second per apiKey; bursts return HTTP 429. Every call goes
+// through this queue so requests run one at a time, at least MIN_GAP_MS apart.
+const MIN_GAP_MS = 1100;
+let queueTail: Promise<unknown> = Promise.resolve();
+let lastRequestAt = 0;
+
+function paced<T>(task: () => Promise<T>): Promise<T> {
+  const run = async () => {
+    const wait = lastRequestAt + MIN_GAP_MS - Date.now();
+    if (wait > 0) await sleep(wait);
+    lastRequestAt = Date.now();
+    return task();
+  };
+  const result = queueTail.then(run, run);
+  queueTail = result.catch(() => undefined);
+  return result;
+}
+
 async function ambientGet<T>(path: string, params: Record<string, string>): Promise<T> {
   const { appKey, apiKey } = requireEnv();
   const qs = new URLSearchParams({ applicationKey: appKey, apiKey, ...params });
-  const res = await fetch(`${AMBIENT_BASE}${path}?${qs.toString()}`, { cache: "no-store" });
-  if (!res.ok) {
-    throw new Error(`Ambient API responded with HTTP ${res.status}`);
-  }
-  return (await res.json()) as T;
+  return paced(async () => {
+    const res = await fetch(`${AMBIENT_BASE}${path}?${qs.toString()}`, { cache: "no-store" });
+    if (!res.ok) {
+      throw new Error(`Ambient API responded with HTTP ${res.status}`);
+    }
+    return (await res.json()) as T;
+  });
 }
+
+// The device list changes slowly, so it's cached briefly to avoid a request per dashboard poll.
+const DEVICE_CACHE_MS = 60 * 1000;
+let deviceCache: { device: AmbientDevice; fetchedAt: number } | null = null;
 
 export async function fetchLatestDevice(): Promise<AmbientDevice> {
   const { mac } = requireEnv();
+  if (deviceCache && Date.now() - deviceCache.fetchedAt < DEVICE_CACHE_MS) {
+    return deviceCache.device;
+  }
   const devices = await ambientGet<AmbientDevice[]>("/devices", {});
   const device = devices.find((d) => d.macAddress === mac);
   if (!device) {
     throw new Error(`No device with MAC ${mac} was found on this Ambient account.`);
   }
+  deviceCache = { device, fetchedAt: Date.now() };
   return device;
 }
 
-// Fetches today's observations to compute the day's solar peak and total.
+// Today's observations, taken from the shared history cache (no extra requests).
 export async function fetchTodayObservations(): Promise<AmbientObservation[]> {
-  const { mac } = requireEnv();
   const startOfDay = new Date();
   startOfDay.setHours(0, 0, 0, 0);
-  const records = await ambientGet<AmbientObservation[]>(
-    `/devices/${encodeURIComponent(mac)}`,
-    { endDate: String(Date.now()), limit: "288" },
-  );
-  return records.filter((r) => r.dateutc >= startOfDay.getTime());
+  const all = await fetchRecentObservations();
+  return all.filter((r) => r.dateutc >= startOfDay.getTime());
 }
 
 const TREND_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
-// Upper bound on requests. A page covers about a day when the station reports every
-// 5 minutes; gaps in uploads make pages cover less time, so more pages are needed.
-const MAX_PAGES = 40;
+const DAY_MS = 24 * 60 * 60 * 1000;
 const PAGE_SIZE = 288;
-// Pause between history requests so we stay under Ambient's rate limit.
-const PAGE_DELAY_MS = 1500;
+const MAX_BACKFILL_PAGES = 40;
 const MAX_RETRIES_ON_429 = 3;
+// Re-fetch the newest page at most this often. Each refresh costs one request.
+const HISTORY_CACHE_MS = 5 * 60 * 1000;
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+interface HistoryCache {
+  byTime: Map<number, AmbientObservation>;
+  fetchedAt: number;
+}
+let historyCache: HistoryCache | null = null;
+let historyInflight: Promise<AmbientObservation[]> | null = null;
 
-// Fetches one page of history ending at endDate, retrying if Ambient rate-limits us.
+// Fetches one page of history ending at endDate, retrying if Ambient still rate-limits us.
 async function fetchHistoryPage(mac: string, endDate: number): Promise<AmbientObservation[]> {
   for (let attempt = 0; ; attempt++) {
     try {
@@ -138,41 +168,61 @@ async function fetchHistoryPage(mac: string, endDate: number): Promise<AmbientOb
     } catch (error) {
       const rateLimited = error instanceof Error && error.message.includes("HTTP 429");
       if (!rateLimited || attempt >= MAX_RETRIES_ON_429) throw error;
-      await sleep(PAGE_DELAY_MS * (attempt + 2));
+      await sleep(MIN_GAP_MS * (attempt + 2));
     }
   }
+}
+
+// Cold start: page backward through the full window. Warm: fetch only the newest page.
+async function loadHistory(mac: string): Promise<AmbientObservation[]> {
+  const now = Date.now();
+  const cutoff = now - TREND_WINDOW_MS;
+
+  const newest = historyCache ? Math.max(0, ...historyCache.byTime.keys()) : 0;
+  // If the cache is missing or older than one page (~1 day), a newest-page fetch would leave a gap.
+  const needsBackfill = !historyCache || newest < now - DAY_MS;
+
+  if (needsBackfill) {
+    const byTime = new Map<number, AmbientObservation>();
+    let endDate = now;
+    for (let page = 0; page < MAX_BACKFILL_PAGES; page++) {
+      const records = await fetchHistoryPage(mac, endDate);
+      if (records.length === 0) break;
+      for (const r of records) byTime.set(r.dateutc, r);
+      const oldest = Math.min(...records.map((r) => r.dateutc));
+      if (oldest <= cutoff || oldest - 1 >= endDate) break;
+      endDate = oldest - 1;
+    }
+    historyCache = { byTime, fetchedAt: now };
+  }
+
+  const cache = historyCache;
+  if (!cache) return [];
+  if (!needsBackfill && now - cache.fetchedAt >= HISTORY_CACHE_MS) {
+    const records = await fetchHistoryPage(mac, now);
+    for (const r of records) cache.byTime.set(r.dateutc, r);
+    cache.fetchedAt = now;
+  }
+
+  // Drop anything outside the window so the cache doesn't grow without bound.
+  for (const t of cache.byTime.keys()) {
+    if (t < cutoff) cache.byTime.delete(t);
+  }
+  return [...cache.byTime.values()];
 }
 
 // Fetches the last 7 days of observations. Each request returns up to 288 records ending
 // at endDate, so this walks backward one page at a time. It stops only when a page is
 // empty or the window is covered, never because a page came back short (gaps are normal).
-export async function fetchRecentObservations(): Promise<AmbientObservation[]> {
+// Concurrent callers share one in-flight load, so a burst of requests produces one set of calls.
+export function fetchRecentObservations(): Promise<AmbientObservation[]> {
   const { mac } = requireEnv();
-  const now = Date.now();
-  const cutoff = now - TREND_WINDOW_MS;
-  const collected: AmbientObservation[] = [];
-  let endDate = now;
-
-  for (let page = 0; page < MAX_PAGES; page++) {
-    const records = await fetchHistoryPage(mac, endDate);
-    if (records.length === 0) break;
-
-    collected.push(...records);
-    const oldest = Math.min(...records.map((r) => r.dateutc));
-    if (oldest <= cutoff) break;
-
-    // Guard against no progress, which would otherwise loop on the same page.
-    if (oldest - 1 >= endDate) break;
-    endDate = oldest - 1;
-    await sleep(PAGE_DELAY_MS);
+  if (!historyInflight) {
+    historyInflight = loadHistory(mac).finally(() => {
+      historyInflight = null;
+    });
   }
-
-  // Remove duplicates that can appear at page boundaries, then trim to the window.
-  const byTime = new Map<number, AmbientObservation>();
-  for (const r of collected) {
-    if (r.dateutc >= cutoff) byTime.set(r.dateutc, r);
-  }
-  return [...byTime.values()];
+  return historyInflight;
 }
 
 export function toReading(
