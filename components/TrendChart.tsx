@@ -40,6 +40,13 @@ export default function TrendChart({ data }: { data: TrendData }) {
   const yTicks = ticks(vMin, vMax, 5);
   const xTicks = ticks(tMin, tMax, 6);
 
+  // Show dates on the x-axis when the range is longer than a day, otherwise times.
+  const multiDay = tMax - tMin > 24 * 60 * 60 * 1000;
+  const formatX = (t: number) =>
+    multiDay
+      ? new Date(t).toLocaleDateString("en-US", { weekday: "short", month: "numeric", day: "numeric" })
+      : new Date(t).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+
   return (
     <>
       <svg viewBox={`0 0 ${W} ${H}`} className="trend-svg" role="img" aria-label={`${data.title} trend`}>
@@ -53,7 +60,7 @@ export default function TrendChart({ data }: { data: TrendData }) {
         ))}
         {xTicks.map((t) => (
           <text key={`x${t}`} x={x(t)} y={H - PAD.bottom + 28} textAnchor="middle" className="axis-text">
-            {new Date(t).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}
+            {formatX(t)}
           </text>
         ))}
         {data.series.map(

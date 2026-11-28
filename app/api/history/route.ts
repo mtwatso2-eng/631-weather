@@ -4,8 +4,10 @@ import { getDemoObservations } from "@/lib/demo";
 import { buildTrend, isTrendId } from "@/lib/trends";
 
 export const dynamic = "force-dynamic";
+// Paging through 7 days of history takes several sequential requests.
+export const maxDuration = 60;
 
-// GET /api/history?reading=outdoor → 24-hour trend data for one reading.
+// GET /api/history?reading=outdoor → 7-day trend data for one reading.
 export async function GET(request: Request) {
   const reading = new URL(request.url).searchParams.get("reading");
   if (!isTrendId(reading)) {

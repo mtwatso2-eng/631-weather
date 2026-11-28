@@ -116,15 +116,45 @@ export async function fetchTodayObservations(): Promise<AmbientObservation[]> {
   return records.filter((r) => r.dateutc >= startOfDay.getTime());
 }
 
-// Fetches the last 24 hours of observations (up to 288 five-minute records).
+const TREND_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const MAX_PAGES = 10;
+const PAGE_SIZE = 288;
+// Pause between history requests so we stay under Ambient's per-key rate limit.
+const PAGE_DELAY_MS = 1100;
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Fetches the last 7 days of observations. Each request returns at most 288 records
+// (about one day at 5-minute intervals), so this walks backward with endDate until
+// the window is covered.
 export async function fetchRecentObservations(): Promise<AmbientObservation[]> {
   const { mac } = requireEnv();
   const now = Date.now();
-  const records = await ambientGet<AmbientObservation[]>(`/devices/${encodeURIComponent(mac)}`, {
-    endDate: String(now),
-    limit: "288",
-  });
-  return records.filter((r) => r.dateutc >= now - 24 * 60 * 60 * 1000);
+  const cutoff = now - TREND_WINDOW_MS;
+  const collected: AmbientObservation[] = [];
+  let endDate = now;
+
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const records = await ambientGet<AmbientObservation[]>(`/devices/${encodeURIComponent(mac)}`, {
+      endDate: String(endDate),
+      limit: String(PAGE_SIZE),
+    });
+    if (records.length === 0) break;
+
+    collected.push(...records);
+    const oldest = Math.min(...records.map((r) => r.dateutc));
+    if (oldest <= cutoff || records.length < PAGE_SIZE) break;
+
+    endDate = oldest - 1;
+    await sleep(PAGE_DELAY_MS);
+  }
+
+  // Remove duplicates that can appear at page boundaries, then trim to the window.
+  const byTime = new Map<number, AmbientObservation>();
+  for (const r of collected) {
+    if (r.dateutc >= cutoff) byTime.set(r.dateutc, r);
+  }
+  return [...byTime.values()];
 }
 
 export function toReading(

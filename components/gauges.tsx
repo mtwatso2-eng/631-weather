@@ -1,9 +1,12 @@
 import { fmt } from "./format";
 
 
+// Rounded so server and browser render identical SVG attributes (avoids hydration mismatches).
 function polar(cx: number, cy: number, r: number, deg: number) {
   const rad = (deg * Math.PI) / 180;
-  return { x: cx + r * Math.sin(rad), y: cy - r * Math.cos(rad) };
+  const x = cx + r * Math.sin(rad);
+  const y = cy - r * Math.cos(rad);
+  return { x: Math.round(x * 100) / 100, y: Math.round(y * 100) / 100 };
 }
 
 export function WindDial({ speed, peak }: { speed: number | null; peak: number | null }) {

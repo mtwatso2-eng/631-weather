@@ -17,12 +17,12 @@ export function getDemoReading(): WeatherReading {
   };
 }
 
-// Synthetic 24 hours of 5-minute observations so trend charts work in demo mode.
+// Synthetic 7 days of 5-minute observations so trend charts work in demo mode.
 export function getDemoObservations(): AmbientObservation[] {
   const now = Date.now();
   const step = 5 * 60 * 1000;
   const out: AmbientObservation[] = [];
-  for (let i = 287; i >= 0; i--) {
+  for (let i = 7 * 288 - 1; i >= 0; i--) {
     const t = now - i * step;
     const d = new Date(t);
     const hour = d.getHours() + d.getMinutes() / 60;

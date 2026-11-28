@@ -47,7 +47,7 @@ export default function TrendModal({ id, onClose }: { id: TrendId; onClose: () =
         onClick={(e) => e.stopPropagation()}
       >
         <div className="modal-header">
-          <div className="modal-title">{data ? `${data.title}: last 24 hours` : "Loading…"}</div>
+          <div className="modal-title">{data ? `${data.title}: last 7 days` : "Loading…"}</div>
           <button className="modal-close" onClick={onClose} aria-label="Close">
             ×
           </button>
