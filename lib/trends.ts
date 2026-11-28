@@ -40,12 +40,13 @@ function series(obs: AmbientObservation[], field: string, label: string, color: 
   return { label, color, points };
 }
 
+// Outdoor and indoor temperature on one plot, as two lines. Dew point is not plotted.
 export function buildOutdoorTrend(obs: AmbientObservation[]): TrendData {
   return {
     id: "outdoor",
-    title: "Outdoor",
+    title: "Temperature",
     unit: "°F",
-    series: [series(obs, "tempf", "Temperature", "#4a9bd5"), series(obs, "dewPoint", "Dew Point", "#9bd0ef")],
+    series: [series(obs, "tempf", "Outdoor", "#4a9bd5"), series(obs, "tempinf", "Indoor", "#e8a317")],
   };
 }
 
@@ -106,12 +107,13 @@ export function buildUvTrend(obs: AmbientObservation[]): TrendData {
   };
 }
 
+// Indoor-only temperature trend, with dew point removed.
 export function buildIndoorTrend(obs: AmbientObservation[]): TrendData {
   return {
     id: "indoor",
     title: "Indoor",
     unit: "°F",
-    series: [series(obs, "tempinf", "Temperature", "#4a9bd5"), series(obs, "dewPointin", "Dew Point", "#9bd0ef")],
+    series: [series(obs, "tempinf", "Temperature", "#4a9bd5")],
   };
 }
 
