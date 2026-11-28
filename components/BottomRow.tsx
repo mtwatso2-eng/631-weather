@@ -6,7 +6,7 @@ import { Cylinder, PressureGauge } from "./gauges";
 
 const UV_SWATCHES = ["#f1e0c5", "#c9a27a", "#9a6b43", "#5a3a22"];
 
-// Second row of the dashboard: Rainfall, Pressure, Humidity, Solar Radiation, UV Index.
+// Second row of the dashboard: Rainfall, Pressure, Solar Radiation, UV Index.
 export default function BottomRow({
   data,
   onOpen,
@@ -49,13 +49,6 @@ export default function BottomRow({
 
       <Card icon="gauge" title="Pressure" onTitleClick={() => onOpen("pressure")}>
         <PressureGauge value={data?.pressure ?? null} />
-      </Card>
-
-      <Card icon="cloud" title="Humidity" onTitleClick={() => onOpen("humidity")}>
-        <div className="big-value">
-          {fmt(data?.humidity, 0)}
-          <sup>%</sup>
-        </div>
       </Card>
 
       <Card icon="sun" title="Solar Radiation" onTitleClick={() => onOpen("solar")}>

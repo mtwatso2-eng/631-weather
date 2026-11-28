@@ -27,11 +27,7 @@ export interface AmbientObservation {
 
 export interface AmbientDevice {
   macAddress: string;
-  info: {
-    name?: string;
-    location?: string;
-    coords?: { coords?: { lat: number; lon: number } };
-  };
+  info: { name?: string; location?: string };
   lastData: AmbientObservation;
 }
 

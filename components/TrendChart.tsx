@@ -52,40 +52,16 @@ export default function TrendChart({ data }: { data: TrendData }) {
       <svg viewBox={`0 0 ${W} ${H}`} className="trend-svg" role="img" aria-label={`${data.title} trend`}>
         {yTicks.map((v) => (
           <g key={`y${v}`}>
+            <line x1={PAD.left} x2={W - PAD.right} y1={y(v)} y2={y(v)} className="grid-line" />
             <text x={PAD.left - 10} y={y(v)} textAnchor="end" dominantBaseline="middle" className="axis-text">
               {v.toFixed(decimals)}
             </text>
           </g>
         ))}
-        {(data.night ?? []).map((n) => {
-          const x0 = Math.max(PAD.left, x(n.start));
-          const x1 = Math.min(W - PAD.right, x(n.end));
-          if (x1 <= x0) return null;
-          return (
-            <rect
-              key={`n${n.start}`}
-              x={x0}
-              y={PAD.top}
-              width={x1 - x0}
-              height={innerH}
-              className="night-band"
-            />
-          );
-        })}
         {xTicks.map((t) => (
           <text key={`x${t}`} x={x(t)} y={H - PAD.bottom + 28} textAnchor="middle" className="axis-text">
             {formatX(t)}
           </text>
-        ))}
-        {yTicks.map((v) => (
-          <line
-            key={`g${v}`}
-            x1={PAD.left}
-            x2={W - PAD.right}
-            y1={y(v)}
-            y2={y(v)}
-            className="grid-line"
-          />
         ))}
         {data.series.map(
           (s) =>

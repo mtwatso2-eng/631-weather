@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
-import { fetchLatestDevice, fetchRecentObservations } from "@/lib/ambient";
-import { DEMO_COORDS, getDemoObservations } from "@/lib/demo";
-import { nightSpans } from "@/lib/solar";
+import { fetchRecentObservations } from "@/lib/ambient";
+import { getDemoObservations } from "@/lib/demo";
 import { buildTrend, isTrendId } from "@/lib/trends";
 
 export const dynamic = "force-dynamic";
@@ -16,25 +15,9 @@ export async function GET(request: Request) {
   }
 
   try {
-    const demo = process.env.DEMO_MODE === "true";
-    const observations = demo ? getDemoObservations() : await fetchRecentObservations();
-
-    // Night shading needs the station's location. In live mode, skip shading rather than
-    // guess a location if Ambient doesn't return coordinates.
-    let coords: { lat: number; lon: number } | null = demo ? DEMO_COORDS : null;
-    if (!demo) {
-      const device = await fetchLatestDevice();
-      const c = device.info?.coords?.coords;
-      if (c && Number.isFinite(c.lat) && Number.isFinite(c.lon)) coords = { lat: c.lat, lon: c.lon };
-    }
-
-    const trend = buildTrend(reading, observations);
-    const times = observations.map((o) => o.dateutc);
-    if (coords && times.length > 0) {
-      trend.night = nightSpans(Math.min(...times), Math.max(...times), coords.lat, coords.lon);
-    }
-
-    return NextResponse.json(trend, {
+    const observations =
+      process.env.DEMO_MODE === "true" ? getDemoObservations() : await fetchRecentObservations();
+    return NextResponse.json(buildTrend(reading, observations), {
       headers: { "Cache-Control": "no-store" },
     });
   } catch (error) {

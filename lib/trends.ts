@@ -1,8 +1,8 @@
 import type { AmbientObservation } from "@/lib/ambient";
 
-export type TrendId = "outdoor" | "wind" | "rainfall" | "pressure" | "solar" | "humidity" | "uv";
+export type TrendId = "outdoor" | "wind" | "rainfall" | "pressure" | "solar" | "humidity" | "uv" | "indoor";
 
-export const TREND_IDS: TrendId[] = ["outdoor", "wind", "rainfall", "pressure", "solar", "humidity", "uv"];
+export const TREND_IDS: TrendId[] = ["outdoor", "wind", "rainfall", "pressure", "solar", "humidity", "uv", "indoor"];
 
 export interface TrendPoint {
   t: number; // epoch ms
@@ -15,18 +15,11 @@ export interface TrendSeries {
   points: TrendPoint[];
 }
 
-// A nighttime period in epoch ms, used to shade the chart background.
-export interface NightSpan {
-  start: number;
-  end: number;
-}
-
 export interface TrendData {
   id: TrendId;
   title: string;
   unit: string;
   series: TrendSeries[];
-  night?: NightSpan[];
 }
 
 // Turns one observation field into a sorted list of points, skipping missing values.
@@ -40,13 +33,12 @@ function series(obs: AmbientObservation[], field: string, label: string, color: 
   return { label, color, points };
 }
 
-// Outdoor and indoor temperature on one chart, as two separate lines.
 export function buildOutdoorTrend(obs: AmbientObservation[]): TrendData {
   return {
     id: "outdoor",
-    title: "Temperature",
+    title: "Outdoor",
     unit: "°F",
-    series: [series(obs, "tempf", "Outdoor", "#4a9bd5"), series(obs, "tempinf", "Indoor", "#e8a317")],
+    series: [series(obs, "tempf", "Temperature", "#4a9bd5"), series(obs, "dewPoint", "Dew Point", "#9bd0ef")],
   };
 }
 
@@ -107,6 +99,15 @@ export function buildUvTrend(obs: AmbientObservation[]): TrendData {
   };
 }
 
+export function buildIndoorTrend(obs: AmbientObservation[]): TrendData {
+  return {
+    id: "indoor",
+    title: "Indoor",
+    unit: "°F",
+    series: [series(obs, "tempinf", "Temperature", "#4a9bd5"), series(obs, "dewPointin", "Dew Point", "#9bd0ef")],
+  };
+}
+
 const BUILDERS: Record<TrendId, (obs: AmbientObservation[]) => TrendData> = {
   outdoor: buildOutdoorTrend,
   wind: buildWindTrend,
@@ -115,6 +116,7 @@ const BUILDERS: Record<TrendId, (obs: AmbientObservation[]) => TrendData> = {
   solar: buildSolarTrend,
   humidity: buildHumidityTrend,
   uv: buildUvTrend,
+  indoor: buildIndoorTrend,
 };
 
 export function buildTrend(id: TrendId, obs: AmbientObservation[]): TrendData {

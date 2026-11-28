@@ -17,9 +17,6 @@ export function getDemoReading(): WeatherReading {
   };
 }
 
-// Location used for demo night shading. Replace with your station's coordinates if desired.
-export const DEMO_COORDS = { lat: 40.0, lon: -105.3 };
-
 // Synthetic 7 days of 5-minute observations so trend charts work in demo mode.
 export function getDemoObservations(): AmbientObservation[] {
   const now = Date.now();
